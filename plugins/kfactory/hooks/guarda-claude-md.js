@@ -4,7 +4,8 @@
 // e desfaz qualquer alteração feita sem o consentimento do usuário (ver lib/claude-md.js).
 
 const { lerEntradaPadrao } = require('./lib/comum');
-const { verificar, FRASE } = require('./lib/claude-md');
+const { verificar, atualizarCopia, FRASE } = require('./lib/claude-md');
+const { lerEstado } = require('./lib/bloqueios');
 
 function principal() {
   let entrada = {};
@@ -16,6 +17,17 @@ function principal() {
   const projeto = process.env.CLAUDE_PROJECT_DIR || entrada.cwd;
   if (!projeto) return;
   const evento = entrada.hook_event_name;
+
+  // Bloqueio desligado pelo comando /kfactory:bloqueio: nada é restaurado, mas a cópia de
+  // segurança continua em dia para que religar o bloqueio não recupere conteúdo antigo.
+  if (!lerEstado(projeto)['claude-md']) {
+    try {
+      atualizarCopia(projeto);
+    } catch {
+      // Sem cópia atualizada.
+    }
+    return;
+  }
 
   let restaurados;
   try {

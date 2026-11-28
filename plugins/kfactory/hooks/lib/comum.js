@@ -568,6 +568,152 @@ function redirecionaEscrita(r) {
   return REDIR_ESCRITA.has(r.op) || (r.op === '>&' && alvoDeRedirecionamento(r) !== null);
 }
 
+// Com o plugin instalado, seus arquivos ficam fora do projeto. O destino real (com links
+// resolvidos) precisa ser o próprio arquivo do plugin.
+function raizesDoPlugin() {
+  const raizes = [path.resolve(__dirname, '..', '..')];
+  const env = process.env.CLAUDE_PLUGIN_ROOT;
+  if (env && path.isAbsolute(env)) raizes.push(path.resolve(env));
+  const reais = new Set();
+  for (const r of raizes) {
+    try {
+      reais.add(fs.realpathSync(r));
+    } catch {
+      // Raiz inexistente não libera nada.
+    }
+  }
+  return [...reais];
+}
+
+function arquivoDoPlugin(valor, partes) {
+  if (typeof valor !== 'string') return false;
+  const env = process.env.CLAUDE_PLUGIN_ROOT;
+  if (env && path.isAbsolute(env)) valor = valor.replace(/^\$\{CLAUDE_PLUGIN_ROOT\}|^\$CLAUDE_PLUGIN_ROOT(?![A-Za-z0-9_])/, env);
+  if (!path.isAbsolute(valor)) return false;
+  let real;
+  try {
+    real = fs.realpathSync(path.resolve(valor));
+    if (!fs.lstatSync(real).isFile()) return false;
+  } catch {
+    return false;
+  }
+  return raizesDoPlugin().some((r) => real === path.join(r, ...partes));
+}
+
+// ---------- Expansão de variáveis e de chaves ----------
+
+const LIMITE_VARIANTES = 256;
+
+// Expansão de chaves do shell: "a{b,c}d" vira "abd" e "acd"; "{1..3}" vira "1", "2" e "3".
+function expandirChaves(p, saida = [], nivel = 0) {
+  if (saida.length > LIMITE_VARIANTES || nivel > 20) return saida;
+  let abre = -1;
+  let fecha = -1;
+  let prof = 0;
+  for (let i = 0; i < p.length; i++) {
+    if (p[i] === '{') {
+      if (prof === 0) abre = i;
+      prof++;
+    } else if (p[i] === '}' && prof > 0) {
+      prof--;
+      if (prof === 0) {
+        fecha = i;
+        break;
+      }
+    }
+  }
+  if (abre < 0 || fecha < 0) {
+    saida.push(p);
+    return saida;
+  }
+  const antes = p.slice(0, abre);
+  const meio = p.slice(abre + 1, fecha);
+  const depois = p.slice(fecha + 1);
+  const partes = [];
+  let atual = '';
+  prof = 0;
+  for (const c of meio) {
+    if (c === '{') prof++;
+    else if (c === '}') prof--;
+    if (c === ',' && prof === 0) {
+      partes.push(atual);
+      atual = '';
+    } else atual += c;
+  }
+  partes.push(atual);
+  const seq = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])$/.exec(meio);
+  if (partes.length === 1 && !seq) {
+    for (const v of expandirChaves(depois, [], nivel + 1)) saida.push(antes + '{' + meio + '}' + v);
+    return saida;
+  }
+  const opcoes = partes.length > 1 ? partes : [meio.split('..')[0], meio.split('..')[1]];
+  for (const o of opcoes) expandirChaves(antes + o + depois, saida, nivel + 1);
+  return saida;
+}
+
+// Variáveis com valor conhecido no próprio comando: atribuições literais (NOME=valor, export NOME=valor)
+// e listas de "for NOME in ...". PWD, HOME e CLAUDE_PROJECT_DIR têm o valor do contexto.
+function variaveisConhecidas(ctx) {
+  const mapa = new Map();
+  const add = (nome, valor) => {
+    if (!mapa.has(nome)) mapa.set(nome, []);
+    const lista = mapa.get(nome);
+    if (lista === null) return;
+    if (valor === null) mapa.set(nome, null);
+    else lista.push(valor);
+  };
+  const dinamico = (v) => v.includes('$') || v.includes(DINAMICO) || v.includes('`');
+  for (const seg of ctx.segmentos()) {
+    const pal = seg.palavras;
+    if (pal[0] === 'for' && pal[2] === 'in') {
+      for (const v of pal.slice(3)) add(pal[1], dinamico(v) ? null : v);
+      continue;
+    }
+    if (pal[0] === 'for') {
+      if (pal[1]) add(pal[1], null);
+      continue;
+    }
+    if (pal[0] === 'read' || pal[0] === 'mapfile' || pal[0] === 'readarray' || pal[0] === 'getopts') {
+      for (const v of pal.slice(1)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)) add(v, null);
+    }
+    for (const w of pal) {
+      const m = /^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$/s.exec(w);
+      if (m) add(m[1], dinamico(m[2]) ? null : m[2]);
+    }
+  }
+  mapa.set('PWD', [ctx.cwd]);
+  mapa.set('HOME', [process.env.HOME || os.homedir()]);
+  mapa.set('CLAUDE_PROJECT_DIR', [ctx.projeto]);
+  return mapa;
+}
+
+// Valores possíveis da palavra depois de trocar as variáveis conhecidas.
+// Retorna null quando parte do valor só é conhecida na execução.
+function expandirVariaveis(p, conhecidas) {
+  if (p.includes(DINAMICO) || p.includes('`')) return null;
+  let variantes = [''];
+  let i = 0;
+  while (i < p.length) {
+    if (p[i] !== '$') {
+      const j = p.indexOf('$', i);
+      const fim = j < 0 ? p.length : j;
+      variantes = variantes.map((v) => v + p.slice(i, fim));
+      i = fim;
+      continue;
+    }
+    const m = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))/.exec(p.slice(i));
+    if (!m) return null;
+    const valores = conhecidas.get(m[1] || m[2]);
+    if (!valores || !valores.length) return null;
+    const novas = [];
+    for (const v of variantes) for (const x of valores) novas.push(v + x);
+    if (novas.length > LIMITE_VARIANTES) return null;
+    variantes = novas;
+    i += m[0].length;
+  }
+  return variantes;
+}
+
 function resumir(texto, max = 120) {
   const t = String(texto).replace(/\s+/g, ' ').trim();
   return t.length > max ? t.slice(0, max - 3) + '...' : t;
@@ -588,6 +734,11 @@ module.exports = {
   valoresDaPalavra,
   alvoDeRedirecionamento,
   redirecionaEscrita,
+  raizesDoPlugin,
+  arquivoDoPlugin,
+  expandirChaves,
+  variaveisConhecidas,
+  expandirVariaveis,
   resumir,
   CARACTERES_GLOB,
   DINAMICO,
