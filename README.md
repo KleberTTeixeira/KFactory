@@ -155,7 +155,6 @@ Os hooks do plugin conferem cada ação do agente:
 - **Pacotes**: pede confirmação antes de instalar pacotes (`npm`, `pnpm`, `yarn`, `npx`, `pip`, `apt`, `dotnet add package`, `cargo add`, `go get`).
 - **Commits**: o commit só pode ser gravado pela skill `save-commit`; `git push` é bloqueado (o push é feito só pelo usuário, no próprio terminal); `merge`, `cherry-pick`, `revert`, `am`, `rebase` e `pull` pedem confirmação.
 - **Menção a IA**: bloqueia mensagens de commit com os termos `claude`, `anthropic`, `co-authored-by`, `generated with` ou `ai-generated`.
-- **Revisão**: quando o usuário pede revisão, as ferramentas ficam bloqueadas até a skill `reviser` ser chamada.
 
 ## Outros recursos
 

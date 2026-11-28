@@ -11,7 +11,7 @@ Esta revisão lê e aponta problemas. Não corrija nada e não faça commit. O �
 Regras para todos os agentes:
 - Os revisores não recebem a conversa, nem opiniões ou explicações do agente principal. Cada agente recebe somente o que cada passo indica.
 - Chame ferramentas somente quando necessário.
-- Lance os agentes de um mesmo passo na mesma mensagem, para rodarem em paralelo, e espere o resultado de todos antes de seguir para o próximo passo. Não deixe agentes rodando enquanto continua: o retorno de um agente em segundo plano chega como mensagem e dispara o hook de pedido de revisão.
+- Lance os agentes de um mesmo passo na mesma mensagem, para rodarem em paralelo, e espere o resultado de todos antes de seguir para o próximo passo.
 
 1. Rode `git status --porcelain`. Se houver alterações fora do commit, mostre a lista e pergunte com AskUserQuestion, com as opções: "Continuar só com o commit" ou "Parar". Se a resposta for Parar, encerre.
 

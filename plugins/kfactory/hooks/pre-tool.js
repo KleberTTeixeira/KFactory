@@ -3,7 +3,6 @@
 const { lerEntradaPadrao, criarContexto, segmentosDoComando } = require('./lib/comum');
 
 const REGRAS = [
-  require('./regras/revisao'),
   require('./regras/fora-projeto'),
   require('./regras/destrutivos'),
   require('./regras/segredos'),
