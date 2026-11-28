@@ -22,6 +22,7 @@ Arquivos em `memory/` (crie se faltar). Hubs contêm SOMENTE linhas `- [[Nota]]:
 | `06-user-prefs.md` | correções e preferências do usuário |
 | `07-questions.md` | perguntas em aberto |
 | `08-pending.md` | pendências  em aberto ou ações postergadas |
+| `09-style-guide.md` | guia de estilos frontend |
 | `99-todo.md` | tarefas em aberto (só tarefas) |
 
 Cada fato vai para o hub do seu tipo. Ex.: decisão mencionada numa tarefa ⇒ nota em 02 + linha `Related`.
